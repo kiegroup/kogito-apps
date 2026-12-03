@@ -18,14 +18,21 @@
  */
 package org.kie.kogito.index.graphql;
 
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Date;
+import java.util.HashSet;
 import java.util.List;
 import java.util.ListIterator;
 import java.util.Map;
 import java.util.ServiceLoader;
 import java.util.ServiceLoader.Provider;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
@@ -64,6 +71,7 @@ import graphql.schema.GraphQLSchema;
 import graphql.schema.idl.TypeDefinitionRegistry;
 import graphql.schema.idl.TypeRuntimeWiring.Builder;
 import jakarta.annotation.PostConstruct;
+import jakarta.enterprise.inject.Instance;
 import jakarta.inject.Inject;
 
 import static java.lang.String.format;
@@ -84,11 +92,23 @@ public abstract class AbstractGraphQLSchemaManager implements GraphQLSchemaManag
 
     KogitoRuntimeClient dataIndexApiExecutor;
 
+    Collection<StringToDateConverter> converters;
+
+    private static Set<StringToDateConverter> DEFAULT_CONVERTERS = Set.of(time -> ZonedDateTime.parse(time).toOffsetDateTime(), time -> OffsetDateTime.parse(time));
+
     @Inject
-    public AbstractGraphQLSchemaManager(DataIndexStorageService cacheService, GraphQLScalarType dateTimeScalarType, KogitoRuntimeClient dataIndexApiExecutor) {
+    public AbstractGraphQLSchemaManager(DataIndexStorageService cacheService, GraphQLScalarType dateTimeScalarType, KogitoRuntimeClient dataIndexApiExecutor,
+            Instance<StringToDateConverter> converters) {
         this.cacheService = cacheService;
         this.dateTimeScalarType = dateTimeScalarType;
         this.dataIndexApiExecutor = dataIndexApiExecutor;
+        if (converters == null || converters.isUnsatisfied()) {
+            this.converters = DEFAULT_CONVERTERS;
+        } else {
+            this.converters = new HashSet<>();
+            converters.forEach(this.converters::add);
+            this.converters.addAll(DEFAULT_CONVERTERS);
+        }
     }
 
     private GraphQLSchema schema;
@@ -478,5 +498,61 @@ public abstract class AbstractGraphQLSchemaManager implements GraphQLSchemaManag
                     env.getArgument("expirationTime"));
         }
         return CompletableFuture.failedFuture(new DataIndexServiceException(format(UNABLE_TO_FIND_ERROR_MSG, ID, id)));
+    }
+
+    public CompletableFuture<Integer> purgeIds(DataFetchingEnvironment env) {
+        Collection<String> ids = env.getArgument("ids");
+        if (ids == null) {
+            String id = env.getArgument("id");
+            if (id != null) {
+                ids = List.of(id);
+            }
+        }
+
+        return ids != null ? CompletableFuture.completedFuture(getCacheService().getProcessInstanceStorage().deleteByIds(ids))
+                : CompletableFuture.failedFuture(new DataIndexServiceException("purge id mutation requires one these arguments: 'id' or 'ids'. None of them was provided"));
+    }
+
+    public CompletableFuture<Integer> purgeDate(DataFetchingEnvironment env) {
+        try {
+            return CompletableFuture.completedFuture(getCacheService().getProcessInstanceStorage().deleteOlderThan(from(env.getArgument("date"))));
+        } catch (DataIndexServiceException ex) {
+            return CompletableFuture.failedFuture(ex);
+        }
+    }
+
+    public OffsetDateTime from(Object obj) {
+        if (obj instanceof OffsetDateTime time) {
+            return time;
+        } else if (obj instanceof ZonedDateTime time) {
+            return time.toOffsetDateTime();
+        } else if (obj instanceof Date time) {
+            return toOffset(time.toInstant());
+        } else if (obj instanceof Instant time) {
+            return toOffset(time);
+        } else if (obj instanceof Number time) {
+            return toOffset(Instant.ofEpochMilli(time.longValue()));
+        } else if (obj instanceof CharSequence time) {
+            return toOffset(time.toString());
+        }
+        throw new DataIndexServiceException("Unsupported date value " + obj + " It should be a java date object , a date convertable string or a number holding millis from 1970");
+
+    }
+
+    private static OffsetDateTime toOffset(Instant instant) {
+        return instant.atOffset(ZoneOffset.UTC);
+    }
+
+    private OffsetDateTime toOffset(String time) {
+        DataIndexServiceException resultEx = new DataIndexServiceException("Unable to parse date from string " + time);
+        for (StringToDateConverter converter : converters) {
+            try {
+                return converter.apply(time);
+            } catch (Exception ex) {
+                resultEx.addSuppressed(ex);
+            }
+        }
+
+        throw resultEx;
     }
 }

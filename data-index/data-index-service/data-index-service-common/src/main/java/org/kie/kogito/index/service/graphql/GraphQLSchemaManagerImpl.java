@@ -26,6 +26,7 @@ import java.util.function.Supplier;
 
 import org.kie.kogito.index.api.KogitoRuntimeClient;
 import org.kie.kogito.index.graphql.AbstractGraphQLSchemaManager;
+import org.kie.kogito.index.graphql.StringToDateConverter;
 import org.kie.kogito.index.graphql.query.GraphQLQueryParserRegistry;
 import org.kie.kogito.index.json.DataIndexParsingException;
 import org.kie.kogito.index.model.ProcessInstanceState;
@@ -45,6 +46,7 @@ import graphql.schema.idl.SchemaGenerator;
 import graphql.schema.idl.TypeDefinitionRegistry;
 import jakarta.annotation.PostConstruct;
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.inject.Instance;
 import jakarta.inject.Inject;
 
 import static java.lang.String.format;
@@ -60,14 +62,14 @@ public class GraphQLSchemaManagerImpl extends AbstractGraphQLSchemaManager {
     private static final String JOB_ADDED = "JobAdded";
 
     GraphQLSchemaManagerImpl() {
-        this(null, null, null);
+        this(null, null, null, null);
         // Test constructor
     }
 
     @Inject
     public GraphQLSchemaManagerImpl(DataIndexStorageService cacheService, GraphQLScalarType dateTimeScalarType,
-            KogitoRuntimeClient dataIndexApiExecutor) {
-        super(cacheService, dateTimeScalarType, dataIndexApiExecutor);
+            KogitoRuntimeClient dataIndexApiExecutor, Instance<StringToDateConverter> converters) {
+        super(cacheService, dateTimeScalarType, dataIndexApiExecutor, converters);
     }
 
     @Override
@@ -110,6 +112,8 @@ public class GraphQLSchemaManagerImpl extends AbstractGraphQLSchemaManager {
                     builder.dataFetcher("JobReschedule", this::rescheduleJob);
                     builder.dataFetcher("NodeInstanceRescheduleSlaTimer", this::rescheduleNodeInstanceSla);
                     builder.dataFetcher("ProcessInstanceRescheduleSlaTimer", this::rescheduleProcessInstanceSla);
+                    builder.dataFetcher("PurgeIds", this::purgeIds);
+                    builder.dataFetcher("PurgeDate", this::purgeDate);
                     loadAdditionalMutations(builder);
                     return builder;
                 })

@@ -18,8 +18,10 @@
  */
 package org.kie.kogito.index.jpa.storage;
 
+import java.time.OffsetDateTime;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.Map;
@@ -53,6 +55,8 @@ import org.kie.kogito.index.storage.ProcessInstanceStorage;
 import org.kie.kogito.jackson.utils.JsonObjectUtils;
 import org.kie.kogito.persistence.api.StorageServiceCapability;
 import org.kie.kogito.persistence.api.StorageServiceCapabilityProvider;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import jakarta.persistence.EntityManager;
 import jakarta.transaction.Transactional;
@@ -67,6 +71,8 @@ import static org.kie.kogito.index.DateTimeUtils.toZonedDateTime;
 import static org.kie.kogito.index.DependencyInjectionUtils.getInstance;
 
 public class ProcessInstanceEntityStorage extends AbstractJPAStorageFetcher<String, ProcessInstanceEntity, ProcessInstance> implements ProcessInstanceStorage {
+
+    private static final Logger logger = LoggerFactory.getLogger(ProcessInstanceEntityStorage.class);
 
     protected ProcessInstanceEntityStorage() {
     }
@@ -286,5 +292,25 @@ public class ProcessInstanceEntityStorage extends AbstractJPAStorageFetcher<Stri
         Set<StorageServiceCapability> result = EnumSet.of(StorageServiceCapability.COUNT);
         ServiceLoader.load(StorageServiceCapabilityProvider.class).forEach(s -> result.addAll(s.capabilities()));
         return result;
+    }
+
+    @Override
+    @Transactional
+    public int deleteByIds(Collection<String> ids) {
+        if (logger.isInfoEnabled()) {
+            logger.info("Purging {} process instances by IDs: {}", ids.size(), ids);
+        }
+        return em.createNamedQuery("deleteByIds").setParameter("ids", ids).executeUpdate();
+    }
+
+    @Override
+    @Transactional
+    public int deleteOlderThan(OffsetDateTime date) {
+        if (logger.isInfoEnabled()) {
+            logger.info("Purging process instances older than {}: {}", date, em.createNamedQuery("getIdsOlderThan")
+                    .setParameter("date", date)
+                    .getResultList());
+        }
+        return em.createNamedQuery("deleteByDate").setParameter("date", date).executeUpdate();
     }
 }
