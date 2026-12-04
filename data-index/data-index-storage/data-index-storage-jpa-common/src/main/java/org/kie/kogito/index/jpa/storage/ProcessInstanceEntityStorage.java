@@ -18,7 +18,6 @@
  */
 package org.kie.kogito.index.jpa.storage;
 
-import java.time.OffsetDateTime;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -305,13 +304,12 @@ public class ProcessInstanceEntityStorage extends AbstractJPAStorageFetcher<Stri
 
     @Override
     @Transactional
-    public int deleteOlderThan(OffsetDateTime date) {
-        ZonedDateTime cutoff = toZonedDateTime(date);
+    public int deleteOlderThan(ZonedDateTime date) {
         if (logger.isInfoEnabled()) {
             logger.info("Purging process instances older than {}: {}", date, em.createNamedQuery("getIdsOlderThan")
-                    .setParameter("date", cutoff)
+                    .setParameter("date", date)
                     .getResultList());
         }
-        return em.createNamedQuery("deleteByDate").setParameter("date", cutoff).executeUpdate();
+        return em.createNamedQuery("deleteByDate").setParameter("date", date).executeUpdate();
     }
 }

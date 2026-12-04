@@ -20,6 +20,7 @@ package org.kie.kogito.index.jpa.storage;
 
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -167,7 +168,7 @@ public abstract class AbstractProcessInstanceStorageIT {
     @Test
     @Transactional
     public void testPurgeByIdsPreservesNonTerminalStatesAndRemovesAssociatedRecords() {
-        OffsetDateTime end = OffsetDateTime.parse("2000-01-01T00:00:00Z");
+        ZonedDateTime end = ZonedDateTime.parse("2000-01-01T00:00:00Z");
         String completed = createPurgeFixture(ProcessInstanceState.COMPLETED, end);
         String aborted = createPurgeFixture(ProcessInstanceState.ABORTED, end);
         List<String> protectedIds = List.of(
@@ -202,7 +203,8 @@ public abstract class AbstractProcessInstanceStorageIT {
     @Test
     @Transactional
     public void testPurgeByDateUsesStrictCutoffAndRemovesAssociatedRecords() {
-        OffsetDateTime cutoff = OffsetDateTime.parse("2000-01-01T00:00:00Z");
+        OffsetDateTime date = OffsetDateTime.parse("2000-01-01T00:00:00Z");
+        ZonedDateTime cutoff = date.toZonedDateTime();
         String completed = createPurgeFixture(ProcessInstanceState.COMPLETED, cutoff.minusSeconds(1));
         String aborted = createPurgeFixture(ProcessInstanceState.ABORTED, cutoff.minusSeconds(1));
         String equal = createPurgeFixture(ProcessInstanceState.COMPLETED, cutoff);
@@ -221,7 +223,7 @@ public abstract class AbstractProcessInstanceStorageIT {
         assertAssociatedRecords(abortedNode, 1);
         assertAssociatedRecords(equalNode, 1);
 
-        Assertions.assertThat(storage.deleteOlderThan(cutoff.withOffsetSameInstant(ZoneOffset.ofHours(2)))).isEqualTo(2);
+        Assertions.assertThat(storage.deleteOlderThan(date.withOffsetSameInstant(ZoneOffset.ofHours(2)).toZonedDateTime())).isEqualTo(2);
         entityManager.clear();
 
         Assertions.assertThat(storage.get(completed)).isNull();
@@ -233,11 +235,11 @@ public abstract class AbstractProcessInstanceStorageIT {
         Assertions.assertThat(storage.deleteOlderThan(cutoff)).isZero();
     }
 
-    private String createPurgeFixture(ProcessInstanceState state, OffsetDateTime end) {
+    private String createPurgeFixture(ProcessInstanceState state, ZonedDateTime end) {
         String id = createNewProcessInstance();
         ProcessInstanceEntity entity = entityManager.find(ProcessInstanceEntity.class, id);
         entity.setState(state.ordinal());
-        entity.setEnd(end == null ? null : end.toZonedDateTime());
+        entity.setEnd(end == null ? null : end);
         return id;
     }
 

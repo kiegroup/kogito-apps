@@ -18,6 +18,7 @@
  */
 package org.kie.kogito.index;
 
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -45,7 +46,11 @@ public final class DateTimeUtils {
     }
 
     public static ZonedDateTime toZonedDateTime(Date date) {
-        return date == null ? null : ZonedDateTime.ofInstant(date.toInstant(), ZoneOffset.UTC);
+        return date == null ? null : toZonedDateTime(date.toInstant());
+    }
+
+    public static ZonedDateTime toZonedDateTime(Instant instant) {
+        return instant == null ? null : ZonedDateTime.ofInstant(instant, ZoneOffset.UTC);
     }
 
     public static ZonedDateTime toZonedDateTime(OffsetDateTime date) {
