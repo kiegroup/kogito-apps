@@ -28,7 +28,6 @@ import org.kie.kogito.app.jobs.spi.memory.MemoryJobStore;
 import org.kie.kogito.process.Processes;
 import org.kie.kogito.uow.UnitOfWorkManager;
 
-
 import io.quarkus.arc.DefaultBean;
 
 import jakarta.enterprise.context.ApplicationScoped;
@@ -42,7 +41,6 @@ public class QuarkusJobServiceProducer {
     @Inject
     Instance<Processes> processes;
 
-    
     @Inject
     UnitOfWorkManager unitOfWorkManager;
 

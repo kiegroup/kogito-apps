@@ -40,11 +40,16 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.JoinColumns;
 import jakarta.persistence.ManyToOne;
+import jakarta.persistence.NamedQueries;
+import jakarta.persistence.NamedQuery;
 import jakarta.persistence.OneToMany;
 import jakarta.persistence.Table;
 
 @Entity(name = "processes")
 @Table(name = "processes")
+@NamedQueries({ @NamedQuery(name = "deleteByIds", query = "DELETE from processes p where p.id in :ids and state in (2,3)"),
+        @NamedQuery(name = "deleteByDate", query = "DELETE from processes p where p.end < :date"),
+        @NamedQuery(name = "getIdsOlderThan", query = "SELECT p.id from processes p where p.end < :date") })
 public class ProcessInstanceEntity extends AbstractEntity {
 
     @Id

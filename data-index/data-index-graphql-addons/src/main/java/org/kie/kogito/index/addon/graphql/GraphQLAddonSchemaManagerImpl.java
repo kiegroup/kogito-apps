@@ -20,6 +20,7 @@ package org.kie.kogito.index.addon.graphql;
 
 import org.kie.kogito.index.api.KogitoRuntimeClient;
 import org.kie.kogito.index.graphql.AbstractGraphQLSchemaManager;
+import org.kie.kogito.index.graphql.StringToDateConverter;
 import org.kie.kogito.index.model.ProcessInstanceState;
 import org.kie.kogito.index.storage.DataIndexStorageService;
 
@@ -30,20 +31,21 @@ import graphql.schema.idl.RuntimeWiring;
 import graphql.schema.idl.SchemaGenerator;
 import graphql.schema.idl.TypeDefinitionRegistry;
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.inject.Instance;
 import jakarta.inject.Inject;
 
 @ApplicationScoped
 public class GraphQLAddonSchemaManagerImpl extends AbstractGraphQLSchemaManager {
 
     GraphQLAddonSchemaManagerImpl() {
-        this(null, null, null);
+        this(null, null, null, null);
         // CDI
     }
 
     @Inject
     public GraphQLAddonSchemaManagerImpl(DataIndexStorageService cacheService, GraphQLScalarType dateTimeScalarType,
-            KogitoRuntimeClient dataIndexApiExecutor) {
-        super(cacheService, dateTimeScalarType, dataIndexApiExecutor);
+            KogitoRuntimeClient dataIndexApiExecutor, Instance<StringToDateConverter> converters) {
+        super(cacheService, dateTimeScalarType, dataIndexApiExecutor, converters);
     }
 
     public GraphQLSchema createSchema() {
@@ -73,6 +75,8 @@ public class GraphQLAddonSchemaManagerImpl extends AbstractGraphQLSchemaManager 
                     builder.dataFetcher("JobReschedule", this::rescheduleJob);
                     builder.dataFetcher("NodeInstanceRescheduleSlaTimer", this::rescheduleNodeInstanceSla);
                     builder.dataFetcher("ProcessInstanceRescheduleSlaTimer", this::rescheduleProcessInstanceSla);
+                    builder.dataFetcher("PurgeIds", this::purgeIds);
+                    builder.dataFetcher("PurgeDate", this::purgeDate);
                     loadAdditionalMutations(builder);
                     return builder;
                 })

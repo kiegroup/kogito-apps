@@ -51,7 +51,6 @@ public class EmbeddedJobExecutor implements JobExecutor {
     @Inject
     Instance<Processes> processes;
 
-   
     @Inject
     Application application;
 
