@@ -18,10 +18,10 @@
  */
 package org.kie.kogito.index.graphql;
 
-import java.time.OffsetDateTime;
+import java.time.ZonedDateTime;
 import java.util.function.Function;
 
 @FunctionalInterface
-public interface StringToDateConverter extends Function<String, OffsetDateTime> {
+public interface StringToDateConverter extends Function<String, ZonedDateTime> {
 
 }
