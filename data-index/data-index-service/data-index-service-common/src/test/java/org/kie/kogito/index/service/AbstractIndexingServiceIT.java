@@ -19,8 +19,12 @@
 package org.kie.kogito.index.service;
 
 import java.time.Duration;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Date;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -36,15 +40,18 @@ import org.kie.kogito.event.process.ProcessDefinitionDataEvent;
 import org.kie.kogito.event.process.ProcessInstanceDataEvent;
 import org.kie.kogito.event.process.ProcessInstanceErrorDataEvent;
 import org.kie.kogito.event.process.ProcessInstanceStateDataEvent;
+import org.kie.kogito.event.process.ProcessInstanceStateEventBody;
 import org.kie.kogito.index.event.KogitoJobCloudEvent;
 import org.kie.kogito.index.model.ProcessInstanceState;
 import org.kie.kogito.index.storage.DataIndexStorageService;
 import org.kie.kogito.index.test.TestUtils;
+import org.kie.kogito.jackson.utils.ObjectMapperFactory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import io.restassured.RestAssured;
 import io.restassured.http.ContentType;
+import io.restassured.response.ValidatableResponse;
 
 import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
@@ -56,6 +63,7 @@ import static org.hamcrest.CoreMatchers.anything;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.isA;
 import static org.hamcrest.CoreMatchers.not;
+import static org.hamcrest.CoreMatchers.notNullValue;
 import static org.hamcrest.CoreMatchers.nullValue;
 import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.emptyOrNullString;
@@ -63,6 +71,7 @@ import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.hasItems;
 import static org.kie.kogito.index.DateTimeUtils.formatDateTime;
 import static org.kie.kogito.index.DateTimeUtils.formatZonedDateTime;
+import static org.kie.kogito.index.model.ProcessInstanceState.ABORTED;
 import static org.kie.kogito.index.model.ProcessInstanceState.ACTIVE;
 import static org.kie.kogito.index.model.ProcessInstanceState.COMPLETED;
 import static org.kie.kogito.index.model.ProcessInstanceState.PENDING;
@@ -322,6 +331,124 @@ public abstract class AbstractIndexingServiceIT {
                         .body("data.ProcessInstances[0].error.message", errorEvent.getData().getErrorMessage() == null ? is(nullValue()) : is(errorEvent.getData().getErrorMessage()))
                         .body("data.ProcessInstances[0].error.nodeDefinitionId",
                                 errorEvent.getData().getNodeDefinitionId() == null ? is(nullValue()) : is(errorEvent.getData().getNodeDefinitionId())));
+    }
+
+    @Test
+    void testPurgeIdsOnlyDeletesTerminalInstances() {
+        String processId = registerPurgeProcessDefinition();
+        OffsetDateTime timestamp = OffsetDateTime.parse("2025-01-01T00:00:00Z");
+        String completed = indexPurgeInstance(processId, COMPLETED, timestamp);
+        String aborted = indexPurgeInstance(processId, ABORTED, timestamp);
+        String active = indexPurgeInstance(processId, ACTIVE, timestamp);
+        String unknown = UUID.randomUUID().toString();
+        String ids = String.join("\", \"", completed, active, aborted, unknown, completed);
+        String mutation = "mutation { PurgeIds(ids: [\"" + ids + "\"]) }";
+
+        assertPurgeResult("PurgeIds", "mutation { PurgeIds(ids: []) }", 0);
+        assertPurgeResult("PurgeIds", mutation, 2);
+        assertPurgedInstances(completed, aborted, unknown);
+        assertIndexedPurgeState(active, ACTIVE, null);
+        assertPurgeResult("PurgeIds", mutation, 0);
+    }
+
+    @Test
+    void testPurgeDateStrictCutoffAndTimezoneOffset() {
+        String processId = registerPurgeProcessDefinition();
+        OffsetDateTime cutoff = OffsetDateTime.parse("2025-01-01T00:00:00Z");
+        String completed = indexPurgeInstance(processId, COMPLETED, cutoff.minusSeconds(1));
+        String aborted = indexPurgeInstance(processId, ABORTED, cutoff.minusSeconds(1));
+        String equal = indexPurgeInstance(processId, COMPLETED, cutoff);
+        String newer = indexPurgeInstance(processId, ABORTED, cutoff.plusSeconds(1));
+        String active = indexPurgeInstance(processId, ACTIVE, cutoff.minusSeconds(1));
+
+        String equivalentCutoff = cutoff.withOffsetSameInstant(ZoneOffset.ofHours(2)).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME);
+        assertPurgeResult("PurgeDate", "mutation { PurgeDate(date: \"" + equivalentCutoff + "\") }", 2);
+        assertPurgedInstances(completed, aborted);
+        assertIndexedPurgeState(equal, COMPLETED, cutoff);
+        assertIndexedPurgeState(newer, ABORTED, cutoff.plusSeconds(1));
+        assertIndexedPurgeState(active, ACTIVE, null);
+        assertPurgeResult("PurgeDate", "mutation { PurgeDate(date: \"" + cutoff.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME) + "\") }", 0);
+    }
+
+    @Test
+    void testPurgeIdsRejectsMissingOrNullArgument() {
+        String processId = registerPurgeProcessDefinition();
+        OffsetDateTime timestamp = OffsetDateTime.parse("2025-01-01T00:00:00Z");
+        String completed = indexPurgeInstance(processId, COMPLETED, timestamp);
+
+        for (String mutation : List.of("mutation { PurgeIds }", "mutation { PurgeIds(ids: null) }", "mutation { PurgeIds(ids: [null]) }")) {
+            executePurgeRequest(mutation)
+                    .body("errors[0]", notNullValue())
+                    .body("data.PurgeIds", nullValue());
+            assertIndexedPurgeState(completed, COMPLETED, timestamp);
+        }
+        assertPurgeResult("PurgeIds", "mutation { PurgeIds(ids: \"" + completed + "\") }", 1);
+        assertPurgedInstances(completed);
+    }
+
+    private String registerPurgeProcessDefinition() {
+        String processId = "purge-test";
+        ProcessDefinitionDataEvent definition = getProcessDefinitionDataEvent(processId);
+        indexProcessCloudEvent(definition);
+        validateProcessDefinition(getProcessDefinitionByIdAndVersion(processId, definition.getData().getVersion()), definition);
+        return processId;
+    }
+
+    private String indexPurgeInstance(String processId, ProcessInstanceState state, OffsetDateTime timestamp) {
+        String id = UUID.randomUUID().toString();
+        indexProcessCloudEvent(purgeStateEvent(processId, id, ACTIVE, timestamp.minusMinutes(1), ProcessInstanceStateEventBody.EVENT_TYPE_STARTED));
+        assertIndexedPurgeState(id, ACTIVE, null);
+        if (state != ACTIVE) {
+            indexProcessCloudEvent(purgeStateEvent(processId, id, state, timestamp, ProcessInstanceStateEventBody.EVENT_TYPE_ENDED));
+            assertIndexedPurgeState(id, state, timestamp);
+        }
+        return id;
+    }
+
+    private ProcessInstanceStateDataEvent purgeStateEvent(String processId, String id, ProcessInstanceState state, OffsetDateTime timestamp, int eventType) {
+        ProcessInstanceStateEventBody body = ProcessInstanceStateEventBody.create()
+                .processInstanceId(id)
+                .processId(processId)
+                .processVersion(TestUtils.PROCESS_VERSION)
+                .processName(processId + "-name")
+                .eventDate(Date.from(timestamp.toInstant()))
+                .state(state.ordinal())
+                .businessKey(id)
+                .roles("admin")
+                .eventUser(CURRENT_USER)
+                .eventType(eventType)
+                .build();
+        return new ProcessInstanceStateDataEvent("http://localhost:8080/" + processId, "process-management", CURRENT_USER, body.metaData(), body);
+    }
+
+    private ValidatableResponse executePurgeRequest(String query) {
+        return given().contentType(ContentType.JSON)
+                .body(ObjectMapperFactory.get().createObjectNode().put("query", query).toString())
+                .when().post("/graphql")
+                .then().log().ifValidationFails().statusCode(200);
+    }
+
+    private void assertPurgeResult(String field, String mutation, int expectedCount) {
+        executePurgeRequest(mutation)
+                .body("errors", nullValue())
+                .body("data." + field, is(expectedCount));
+    }
+
+    private void assertIndexedPurgeState(String id, ProcessInstanceState state, OffsetDateTime end) {
+        String query = "{ProcessInstances(where: {id: {equal: \"" + id + "\"}}) { id, state, end }}";
+        await().atMost(timeout).untilAsserted(() -> executePurgeRequest(query)
+                .body("errors", nullValue())
+                .body("data.ProcessInstances.size()", is(1))
+                .body("data.ProcessInstances[0].id", is(id))
+                .body("data.ProcessInstances[0].state", is(state.name()))
+                .body("data.ProcessInstances[0].end", is(end == null ? null : formatDateTime(Date.from(end.toInstant())))));
+    }
+
+    private void assertPurgedInstances(String... ids) {
+        String query = "{ProcessInstances(where: {id: {in: [\"" + String.join("\", \"", ids) + "\"]}}) { id }}";
+        await().atMost(timeout).untilAsserted(() -> executePurgeRequest(query)
+                .body("errors", nullValue())
+                .body("data.ProcessInstances.size()", is(0)));
     }
 
     @Test

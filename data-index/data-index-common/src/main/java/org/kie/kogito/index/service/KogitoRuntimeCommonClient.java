@@ -86,6 +86,9 @@ public abstract class KogitoRuntimeCommonClient {
             options.setSsl(true);
             options.setDefaultPort(443);
         }
+        if (uri.getPort() != -1) {
+            options.setDefaultPort(uri.getPort());
+        }
         return options;
     }
 

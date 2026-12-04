@@ -28,8 +28,12 @@ import io.quarkus.test.junit.TestProfile;
 import static org.kie.kogito.index.test.Constants.KOGITO_DATA_INDEX_SERVICE_URL;
 
 @QuarkusIntegrationTest
-@TestProfile(InMemoryTestProfile.class)
+@TestProfile(ProcessInstancePurgeInMemoryIT.PurgeProfile.class)
 public class ProcessInstancePurgeInMemoryIT extends ProcessInstancePurgeIT {
+
+    // PurgeDate operates on the entire index; keep these tests separate from other test classes.
+    public static class PurgeProfile extends InMemoryTestProfile {
+    }
 
     @QuarkusTestProperty(name = KOGITO_DATA_INDEX_SERVICE_URL)
     String dataIndex;

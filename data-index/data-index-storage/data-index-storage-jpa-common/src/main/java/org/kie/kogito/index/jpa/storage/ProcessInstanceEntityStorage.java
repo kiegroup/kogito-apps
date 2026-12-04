@@ -306,11 +306,12 @@ public class ProcessInstanceEntityStorage extends AbstractJPAStorageFetcher<Stri
     @Override
     @Transactional
     public int deleteOlderThan(OffsetDateTime date) {
+        ZonedDateTime cutoff = toZonedDateTime(date);
         if (logger.isInfoEnabled()) {
             logger.info("Purging process instances older than {}: {}", date, em.createNamedQuery("getIdsOlderThan")
-                    .setParameter("date", date)
+                    .setParameter("date", cutoff)
                     .getResultList());
         }
-        return em.createNamedQuery("deleteByDate").setParameter("date", date).executeUpdate();
+        return em.createNamedQuery("deleteByDate").setParameter("date", cutoff).executeUpdate();
     }
 }

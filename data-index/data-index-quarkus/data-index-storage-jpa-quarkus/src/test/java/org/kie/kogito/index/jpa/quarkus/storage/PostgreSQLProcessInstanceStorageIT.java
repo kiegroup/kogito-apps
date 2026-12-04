@@ -29,6 +29,7 @@ import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.TestProfile;
 
 import jakarta.inject.Inject;
+import jakarta.persistence.EntityManager;
 
 @QuarkusTest
 @TestTransaction
@@ -36,7 +37,7 @@ import jakarta.inject.Inject;
 @TestProfile(PostgreSQLQuarkusTestProfile.class)
 public class PostgreSQLProcessInstanceStorageIT extends AbstractProcessInstanceStorageIT {
     @Inject
-    public PostgreSQLProcessInstanceStorageIT(ProcessInstanceEntityStorage storage) {
-        super(storage);
+    public PostgreSQLProcessInstanceStorageIT(ProcessInstanceEntityStorage storage, EntityManager entityManager) {
+        super(storage, entityManager);
     }
 }

@@ -27,13 +27,14 @@ import io.quarkus.test.common.QuarkusTestResource;
 import io.quarkus.test.junit.QuarkusTest;
 
 import jakarta.inject.Inject;
+import jakarta.persistence.EntityManager;
 
 @QuarkusTest
 @TestTransaction
 @QuarkusTestResource(PostgreSqlQuarkusTestResource.class)
 public class ProcessInstanceStorageIT extends AbstractProcessInstanceStorageIT {
     @Inject
-    public ProcessInstanceStorageIT(ProcessInstanceEntityStorage storage) {
-        super(storage);
+    public ProcessInstanceStorageIT(ProcessInstanceEntityStorage storage, EntityManager entityManager) {
+        super(storage, entityManager);
     }
 }
