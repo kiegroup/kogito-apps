@@ -94,7 +94,7 @@ public abstract class AbstractGraphQLSchemaManager implements GraphQLSchemaManag
 
     Collection<StringToDateConverter> converters;
 
-    private static Set<StringToDateConverter> DEFAULT_CONVERTERS = Set.of(time -> ZonedDateTime.parse(time).toOffsetDateTime(), time -> OffsetDateTime.parse(time));
+    private static final Set<StringToDateConverter> DEFAULT_CONVERTERS = Set.of(time -> ZonedDateTime.parse(time).toOffsetDateTime(), time -> OffsetDateTime.parse(time));
 
     @Inject
     public AbstractGraphQLSchemaManager(DataIndexStorageService cacheService, GraphQLScalarType dateTimeScalarType, KogitoRuntimeClient dataIndexApiExecutor,
@@ -502,15 +502,8 @@ public abstract class AbstractGraphQLSchemaManager implements GraphQLSchemaManag
 
     public CompletableFuture<Integer> purgeIds(DataFetchingEnvironment env) {
         Collection<String> ids = env.getArgument("ids");
-        if (ids == null) {
-            String id = env.getArgument("id");
-            if (id != null) {
-                ids = List.of(id);
-            }
-        }
-
         return ids != null ? CompletableFuture.completedFuture(getCacheService().getProcessInstanceStorage().deleteByIds(ids))
-                : CompletableFuture.failedFuture(new DataIndexServiceException("purge id mutation requires one these arguments: 'id' or 'ids'. None of them was provided"));
+                : CompletableFuture.failedFuture(new DataIndexServiceException("purge id mutation requires 'ids' argument"));
     }
 
     public CompletableFuture<Integer> purgeDate(DataFetchingEnvironment env) {

@@ -25,7 +25,7 @@ type Mutation {
     NodeInstanceCancel(id: String, nodeInstanceId: String): String
     JobCancel(id: String): String
     JobReschedule(id: String, data: String): String
-    PurgeIds(id: String, ids: [String!]): Int
+    PurgeIds(ids: [String!]): Int
     PurgeDate(date: DateTime!): Int
 }
 
