@@ -21,6 +21,7 @@ package org.kie.kogito.index;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 
@@ -34,15 +35,17 @@ import static org.hamcrest.CoreMatchers.notNullValue;
 import static org.hamcrest.CoreMatchers.nullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
 
-public abstract class ProcessInstancePurgeIT extends AbstractProcessDataIndexIT {
+public abstract class ProcessInstancePurgeIT extends AbstractDataIndexITSupport {
 
     @Test
     public void testPurgeSingleProcessInstanceById() {
         String processInstanceId = createTestProcessInstance();
         waitForProcessInstancesCompleted(processInstanceId);
 
-        executePurgeByIds(processInstanceId);
+        executeGraphQLMutation("mutation { PurgeIds(ids: \\\"" + processInstanceId + "\\\") }")
+                .body("data.PurgeIds", is(1));
         waitForProcessInstancesDeleted(processInstanceId);
+        executePurgeByIdsExpecting(0, processInstanceId);
     }
 
     @Test
@@ -63,13 +66,13 @@ public abstract class ProcessInstancePurgeIT extends AbstractProcessDataIndexIT 
                 .untilAsserted(() -> assertProcessInstancesCount(2, id4, id5));
 
         executePurgeByIds(id4, id5);
+        waitForProcessInstancesDeleted(id4, id5);
     }
 
     @Test
     public void testPurgeWithEmptyIdsCollection() {
         executeGraphQLMutation("mutation { PurgeIds(ids: []) }")
-                .body("data.PurgeIds", is(0))
-                .body("errors", nullValue());
+                .body("data.PurgeIds", is(0));
     }
 
     @Test
@@ -78,8 +81,7 @@ public abstract class ProcessInstancePurgeIT extends AbstractProcessDataIndexIT 
         String idsQuery = buildIdsInQuery(nonExistentId);
 
         executeGraphQLMutation("mutation { PurgeIds(ids: [\\\"" + idsQuery + "\\\"]) }")
-                .body("data.PurgeIds", is(0))
-                .body("errors", nullValue());
+                .body("data.PurgeIds", is(0));
     }
 
     @Test
@@ -134,6 +136,7 @@ public abstract class ProcessInstancePurgeIT extends AbstractProcessDataIndexIT 
                 .untilAsserted(() -> assertProcessInstancesCount(3, id1, id2, id3));
 
         executePurgeByIds(id1, id2, id3);
+        waitForProcessInstancesDeleted(id1, id2, id3);
     }
 
     @Test
@@ -141,16 +144,7 @@ public abstract class ProcessInstancePurgeIT extends AbstractProcessDataIndexIT 
         String completedId1 = createTestProcessInstance();
         String completedId2 = createTestProcessInstance();
 
-        String activeId = given()
-                .contentType(ContentType.JSON)
-                .body("{}")
-                .when()
-                .post("/nonStartEvent")
-                .then()
-                .statusCode(201)
-                .body("id", notNullValue())
-                .extract()
-                .path("id");
+        String activeId = createActiveProcessInstance();
 
         waitForProcessInstancesCompleted(completedId1, completedId2);
         waitForProcessInstanceState(activeId, "ACTIVE");
@@ -163,47 +157,25 @@ public abstract class ProcessInstancePurgeIT extends AbstractProcessDataIndexIT 
 
         waitForProcessInstancesDeleted(completedId1, completedId2);
 
-        await()
-                .atMost(TIMEOUT)
-                .untilAsserted(() -> {
-                    executeGraphQLQuery("{ProcessInstances(where: {id: {equal: \\\"" + activeId + "\\\"}}) { id, state }}")
-                            .body("data.ProcessInstances.size()", is(1))
-                            .body("data.ProcessInstances[0].state", is("ACTIVE"));
-                });
+        waitForProcessInstanceState(activeId, "ACTIVE");
 
-        executeGraphQLMutation("mutation { ProcessInstanceAbort(id: \\\"" + activeId + "\\\") }");
-        waitForProcessInstanceState(activeId, "ABORTED");
-
+        abortProcessInstance(activeId);
         executePurgeByIds(activeId);
+        waitForProcessInstancesDeleted(activeId);
     }
 
     @Test
     public void testPurgeActiveInstanceByIdNotAllowed() {
-        String activeId = given()
-                .contentType(ContentType.JSON)
-                .body("{}")
-                .when()
-                .post("/nonStartEvent")
-                .then()
-                .statusCode(201)
-                .body("id", notNullValue())
-                .extract()
-                .path("id");
+        String activeId = createActiveProcessInstance();
 
         waitForProcessInstanceState(activeId, "ACTIVE");
 
-        String idsQuery = buildIdsInQuery(activeId);
-        executeGraphQLMutation("mutation { PurgeIds(ids: [\\\"" + idsQuery + "\\\"]) }")
-                .body("data.PurgeIds", is(0))
-                .body("errors", nullValue());
+        executePurgeByIdsExpecting(0, activeId);
+        waitForProcessInstanceState(activeId, "ACTIVE");
 
-        await()
-                .atMost(TIMEOUT)
-                .untilAsserted(() -> {
-                    executeGraphQLQuery("{ProcessInstances(where: {id: {equal: \\\"" + activeId + "\\\"}}) { id, state }}")
-                            .body("data.ProcessInstances.size()", is(1))
-                            .body("data.ProcessInstances[0].state", is("ACTIVE"));
-                });
+        abortProcessInstance(activeId);
+        executePurgeByIds(activeId);
+        waitForProcessInstancesDeleted(activeId);
     }
 
     @Test
@@ -232,27 +204,87 @@ public abstract class ProcessInstancePurgeIT extends AbstractProcessDataIndexIT 
                 .untilAsserted(() -> assertProcessInstancesCount(2, newId1, newId2));
 
         executePurgeByIds(newId1, newId2);
+        waitForProcessInstancesDeleted(newId1, newId2);
     }
 
     @Test
-    public void testPurgeDeletesAssociatedNodeInstances() {
+    public void testPurgeMixedInstanceStatesAndUnknownIds() {
+        String completedId = createTestProcessInstance();
+        String activeId = createActiveProcessInstance();
+        String abortedId = createActiveProcessInstance();
+        String unknownId = UUID.randomUUID().toString();
+
+        waitForProcessInstancesCompleted(completedId);
+        waitForProcessInstanceState(activeId, "ACTIVE");
+        waitForProcessInstanceState(abortedId, "ACTIVE");
+        abortProcessInstance(abortedId);
+
+        executePurgeByIdsExpecting(2, completedId, activeId, abortedId, unknownId, completedId);
+        waitForProcessInstancesDeleted(completedId, abortedId, unknownId);
+        waitForProcessInstanceState(activeId, "ACTIVE");
+        executePurgeByIdsExpecting(0, completedId, abortedId);
+
+        abortProcessInstance(activeId);
+        executePurgeByIds(activeId);
+        waitForProcessInstancesDeleted(activeId);
+    }
+
+    @Test
+    public void testPurgeAbortedInstanceByDate() {
+        String abortedId = createActiveProcessInstance();
+        waitForProcessInstanceState(abortedId, "ACTIVE");
+        abortProcessInstance(abortedId);
+
+        String cutoff = formatDate(OffsetDateTime.now(ZoneOffset.UTC).plusDays(1));
+        assertThat(executePurgeByDate(cutoff), is(1));
+        waitForProcessInstancesDeleted(abortedId);
+        assertThat(executePurgeByDate(cutoff), is(0));
+    }
+
+    @Test
+    public void testPurgeProcessWithNodesByIds() {
         String processInstanceId = createTestProcessInstance();
-
         waitForProcessInstancesCompleted(processInstanceId);
+        waitForProcessInstanceNodes(processInstanceId);
 
+        executePurgeByIds(processInstanceId);
+        waitForProcessInstancesDeleted(processInstanceId);
+    }
+
+    @Test
+    public void testPurgeProcessWithNodesByDate() {
+        String processInstanceId = createTestProcessInstance();
+        waitForProcessInstancesCompleted(processInstanceId);
+        waitForProcessInstanceNodes(processInstanceId);
+
+        assertThat(executePurgeByDate(formatDate(OffsetDateTime.now(ZoneOffset.UTC).plusDays(1))), is(1));
+        waitForProcessInstancesDeleted(processInstanceId);
+    }
+
+    private void waitForProcessInstanceNodes(String processInstanceId) {
         await()
                 .atMost(TIMEOUT)
                 .untilAsserted(() -> executeGraphQLQuery("{ProcessInstances(where: {id: {equal: \\\"" + processInstanceId + "\\\"}}) { id, nodes { id, name } }}")
                         .body("data.ProcessInstances.size()", is(1))
                         .body("data.ProcessInstances[0].nodes.size()", is(3)));
+    }
 
-        executePurgeByIds(processInstanceId);
-        waitForProcessInstancesDeleted(processInstanceId);
+    private String createActiveProcessInstance() {
+        return given()
+                .contentType(ContentType.JSON)
+                .body("{}")
+                .when()
+                .post("/nonStartEvent")
+                .then()
+                .statusCode(201)
+                .body("id", notNullValue())
+                .extract()
+                .path("id");
+    }
 
-        await()
-                .atMost(TIMEOUT)
-                .untilAsserted(() -> executeGraphQLQuery("{NodeInstances(where: {processInstanceId: {equal: \\\"" + processInstanceId + "\\\"}}) { id }}")
-                        .body("data.NodeInstances.size()", is(0)));
+    private void abortProcessInstance(String activeId) {
+        executeGraphQLMutation("mutation { ProcessInstanceAbort(id: \\\"" + activeId + "\\\") }");
+        waitForProcessInstanceState(activeId, "ABORTED");
     }
 
     private String buildIdsInQuery(String... ids) {
@@ -265,7 +297,8 @@ public abstract class ProcessInstancePurgeIT extends AbstractProcessDataIndexIT 
                 .body("{ \"query\" : \"" + query + "\" }")
                 .when().post("/graphql")
                 .then()
-                .statusCode(200);
+                .statusCode(200)
+                .body("errors", nullValue());
     }
 
     private ValidatableResponse executeGraphQLMutation(String mutation) {
@@ -277,9 +310,9 @@ public abstract class ProcessInstancePurgeIT extends AbstractProcessDataIndexIT 
                 .atMost(TIMEOUT)
                 .untilAsserted(() -> {
                     String idsQuery = buildIdsInQuery(ids);
-                    executeGraphQLQuery("{ProcessInstances(where: {id: {in: [\\\"" + idsQuery + "\\\"]}}) { id, state }}")
+                    executeGraphQLQuery("{ProcessInstances(where: {id: {in: [\\\"" + idsQuery + "\\\"]}}) { id, state, end }}")
                             .body("data.ProcessInstances.size()", is(ids.length))
-                            .body("data.ProcessInstances.findAll { it.state == 'COMPLETED' }.size()", is(ids.length));
+                            .body("data.ProcessInstances.findAll { it.state == 'COMPLETED' && it.end != null }.size()", is(ids.length));
                 });
     }
 
@@ -296,8 +329,14 @@ public abstract class ProcessInstancePurgeIT extends AbstractProcessDataIndexIT 
     }
 
     private void assertProcessInstanceState(String id, String expectedState) {
-        executeGraphQLQuery("{ProcessInstances(where: {id: {equal: \\\"" + id + "\\\"}}) { id, state }}")
+        ValidatableResponse response = executeGraphQLQuery("{ProcessInstances(where: {id: {equal: \\\"" + id + "\\\"}}) { id, state, end }}")
+                .body("data.ProcessInstances.size()", is(1))
                 .body("data.ProcessInstances[0].state", is(expectedState));
+        if ("ACTIVE".equals(expectedState)) {
+            response.body("data.ProcessInstances[0].end", nullValue());
+        } else if ("ABORTED".equals(expectedState)) {
+            response.body("data.ProcessInstances[0].end", notNullValue());
+        }
     }
 
     private void waitForProcessInstanceState(String id, String expectedState) {
@@ -307,15 +346,17 @@ public abstract class ProcessInstancePurgeIT extends AbstractProcessDataIndexIT 
     }
 
     private void executePurgeByIds(String... ids) {
+        executePurgeByIdsExpecting(ids.length, ids);
+    }
+
+    private void executePurgeByIdsExpecting(int expectedCount, String... ids) {
         String idsQuery = buildIdsInQuery(ids);
         executeGraphQLMutation("mutation { PurgeIds(ids: [\\\"" + idsQuery + "\\\"]) }")
-                .body("data.PurgeIds", is(ids.length))
-                .body("errors", nullValue());
+                .body("data.PurgeIds", is(expectedCount));
     }
 
     private int executePurgeByDate(String dateStr) {
         return executeGraphQLMutation("mutation { PurgeDate(date: \\\"" + dateStr + "\\\") }")
-                .body("errors", nullValue())
                 .extract()
                 .path("data.PurgeDate");
     }

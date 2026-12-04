@@ -23,17 +23,11 @@ import java.net.URISyntaxException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.time.Duration;
 
 import org.junit.jupiter.api.Test;
 
-import io.restassured.RestAssured;
-import io.restassured.builder.RequestSpecBuilder;
-import io.restassured.config.JsonConfig;
 import io.restassured.http.ContentType;
-import io.restassured.path.json.config.JsonPathConfig;
 import io.restassured.response.ValidatableResponse;
-import io.restassured.specification.RequestSpecification;
 
 import static io.restassured.RestAssured.given;
 import static org.awaitility.Awaitility.await;
@@ -41,22 +35,10 @@ import static org.hamcrest.CoreMatchers.containsString;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.notNullValue;
 import static org.hamcrest.CoreMatchers.nullValue;
+import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.greaterThan;
 
-public abstract class AbstractProcessDataIndexIT {
-
-    protected static Duration TIMEOUT = Duration.ofSeconds(30);
-
-    static {
-        RestAssured.enableLoggingOfRequestAndResponseIfValidationFails();
-        JsonConfig jsonConfig = JsonConfig.jsonConfig().numberReturnType(JsonPathConfig.NumberReturnType.DOUBLE);
-
-        RestAssured.config = RestAssured.config().jsonConfig(jsonConfig);
-    }
-
-    RequestSpecification spec;
-
-    public abstract String getDataIndexURL();
+public abstract class AbstractProcessDataIndexIT extends AbstractDataIndexITSupport {
 
     public boolean validateDomainData() {
         return true;
@@ -66,15 +48,8 @@ public abstract class AbstractProcessDataIndexIT {
         return false;
     }
 
-    public RequestSpecification dataIndexSpec() {
-        if (spec == null) {
-            spec = new RequestSpecBuilder().setBaseUri(getDataIndexURL()).build();
-        }
-        return spec;
-    }
-
     protected ValidatableResponse addCheck(ValidatableResponse res) {
-        return res.body("data.ProcessDefinitions[0].source", notNullValue());
+        return res.body("data.ProcessDefinitions.find { it.id == 'helloworld' }.source", notNullValue());
     }
 
     @Test
@@ -117,11 +92,12 @@ public abstract class AbstractProcessDataIndexIT {
                         .body("{ \"query\" : \"{ProcessDefinitions{ id, version, name, source} }\" }")
                         .when().post("/graphql")
                         .then().statusCode(200)
-                        .body("data.ProcessDefinitions.size()", is(1))
-                        .body("data.ProcessDefinitions[0].id", is("approvals"))
-                        .body("data.ProcessDefinitions[0].version", is("1.0"))
-                        .body("data.ProcessInstances[0].source", is(getTestFileContentByFilename("helloworld.sw.json")))
-                        .body("data.ProcessDefinitions[0].name", is("approvals"))));
+                        .body("errors", nullValue())
+                        .body("data.ProcessDefinitions.size()", is(2))
+                        .body("data.ProcessDefinitions.id", containsInAnyOrder("helloworld", "nonStartEvent"))
+                        .body("data.ProcessDefinitions.find { it.id == 'helloworld' }.version", is("1.0"))
+                        .body("data.ProcessDefinitions.find { it.id == 'helloworld' }.name", is("Hello World Workflow"))
+                        .body("data.ProcessDefinitions.find { it.id == 'helloworld' }.source", is(getTestFileContentByFilename("helloworld.sw.json")))));
 
         testProcessGatewayAPI();
     }
@@ -174,19 +150,6 @@ public abstract class AbstractProcessDataIndexIT {
                 .statusCode(200)
                 .body("errors[0].message", containsString("Field 'UndefinedMutation' in type 'Mutation' is undefined"));
 
-    }
-
-    protected String createTestProcessInstance() {
-        return given()
-                .contentType(ContentType.JSON)
-                .body("{}")
-                .when()
-                .post("/helloworld")
-                .then()
-                .statusCode(201)
-                .body("id", notNullValue())
-                .extract()
-                .path("id");
     }
 
     protected ValidatableResponse getProcessInstanceById(String processInstanceId, String state) {

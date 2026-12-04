@@ -25,12 +25,13 @@ import io.quarkus.test.TestTransaction;
 import io.quarkus.test.junit.QuarkusTest;
 
 import jakarta.inject.Inject;
+import jakarta.persistence.EntityManager;
 
 @QuarkusTest
 @TestTransaction
 public class H2ProcessInstanceStorageIT extends AbstractProcessInstanceStorageIT {
     @Inject
-    public H2ProcessInstanceStorageIT(ProcessInstanceEntityStorage storage) {
-        super(storage);
+    public H2ProcessInstanceStorageIT(ProcessInstanceEntityStorage storage, EntityManager entityManager) {
+        super(storage, entityManager);
     }
 }

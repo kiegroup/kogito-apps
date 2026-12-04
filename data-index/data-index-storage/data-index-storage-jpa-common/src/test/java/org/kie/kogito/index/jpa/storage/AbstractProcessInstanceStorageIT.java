@@ -18,15 +18,22 @@
  */
 package org.kie.kogito.index.jpa.storage;
 
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.kie.kogito.event.process.ProcessInstanceNodeEventBody;
+import org.kie.kogito.index.jpa.model.ProcessInstanceEntity;
 import org.kie.kogito.index.model.ProcessInstance;
 import org.kie.kogito.index.model.ProcessInstanceState;
 import org.kie.kogito.index.test.TestUtils;
 
+import jakarta.persistence.EntityManager;
 import jakarta.transaction.Transactional;
 
 public abstract class AbstractProcessInstanceStorageIT {
@@ -36,8 +43,11 @@ public abstract class AbstractProcessInstanceStorageIT {
 
     ProcessInstanceEntityStorage storage;
 
-    public AbstractProcessInstanceStorageIT(ProcessInstanceEntityStorage storage) {
+    private final EntityManager entityManager;
+
+    public AbstractProcessInstanceStorageIT(ProcessInstanceEntityStorage storage, EntityManager entityManager) {
         this.storage = storage;
+        this.entityManager = entityManager;
     }
 
     @Test
@@ -153,6 +163,99 @@ public abstract class AbstractProcessInstanceStorageIT {
                 .isNotNull()
                 .extracting(jsonNodes -> jsonNodes.at("/traveller/firstName").asText(), jsonNodes -> jsonNodes.at("/traveller/lastName").asText())
                 .contains(TRAVELER_NAME, TRAVELER_LAST_NAME);
+    }
+
+    @Test
+    @Transactional
+    public void testPurgeByIdsPreservesNonTerminalStatesAndRemovesAssociatedRecords() {
+        ZonedDateTime end = ZonedDateTime.parse("2000-01-01T00:00:00Z");
+        String completed = createPurgeFixture(ProcessInstanceState.COMPLETED, end);
+        String aborted = createPurgeFixture(ProcessInstanceState.ABORTED, end);
+        List<String> protectedIds = List.of(
+                createPurgeFixture(ProcessInstanceState.PENDING, null),
+                createPurgeFixture(ProcessInstanceState.ACTIVE, null),
+                createPurgeFixture(ProcessInstanceState.SUSPENDED, null),
+                createPurgeFixture(ProcessInstanceState.ERROR, null));
+        String completedNode = addMilestoneNode(completed);
+        String abortedNode = addMilestoneNode(aborted);
+        String protectedNode = addMilestoneNode(protectedIds.get(1));
+
+        entityManager.flush();
+        entityManager.clear();
+        assertAssociatedRecords(completedNode, 1);
+        assertAssociatedRecords(abortedNode, 1);
+        assertAssociatedRecords(protectedNode, 1);
+
+        List<String> ids = new ArrayList<>(protectedIds);
+        ids.addAll(List.of(completed, aborted, completed, UUID.randomUUID().toString()));
+        Assertions.assertThat(storage.deleteByIds(ids)).isEqualTo(2);
+        entityManager.clear();
+
+        Assertions.assertThat(storage.get(completed)).isNull();
+        Assertions.assertThat(storage.get(aborted)).isNull();
+        protectedIds.forEach(id -> Assertions.assertThat(storage.get(id)).isNotNull());
+        assertAssociatedRecords(completedNode, 0);
+        assertAssociatedRecords(abortedNode, 0);
+        assertAssociatedRecords(protectedNode, 1);
+        Assertions.assertThat(storage.deleteByIds(ids)).isZero();
+    }
+
+    @Test
+    @Transactional
+    public void testPurgeByDateUsesStrictCutoffAndRemovesAssociatedRecords() {
+        OffsetDateTime date = OffsetDateTime.parse("2000-01-01T00:00:00Z");
+        ZonedDateTime cutoff = date.toZonedDateTime();
+        String completed = createPurgeFixture(ProcessInstanceState.COMPLETED, cutoff.minusSeconds(1));
+        String aborted = createPurgeFixture(ProcessInstanceState.ABORTED, cutoff.minusSeconds(1));
+        String equal = createPurgeFixture(ProcessInstanceState.COMPLETED, cutoff);
+        String newer = createPurgeFixture(ProcessInstanceState.ABORTED, cutoff.plusSeconds(1));
+        String active = createPurgeFixture(ProcessInstanceState.ACTIVE, null);
+        String error = createPurgeFixture(ProcessInstanceState.ERROR, null);
+        String pending = createPurgeFixture(ProcessInstanceState.PENDING, null);
+        String suspended = createPurgeFixture(ProcessInstanceState.SUSPENDED, null);
+        String completedNode = addMilestoneNode(completed);
+        String abortedNode = addMilestoneNode(aborted);
+        String equalNode = addMilestoneNode(equal);
+
+        entityManager.flush();
+        entityManager.clear();
+        assertAssociatedRecords(completedNode, 1);
+        assertAssociatedRecords(abortedNode, 1);
+        assertAssociatedRecords(equalNode, 1);
+
+        Assertions.assertThat(storage.deleteOlderThan(date.withOffsetSameInstant(ZoneOffset.ofHours(2)).toZonedDateTime())).isEqualTo(2);
+        entityManager.clear();
+
+        Assertions.assertThat(storage.get(completed)).isNull();
+        Assertions.assertThat(storage.get(aborted)).isNull();
+        List.of(equal, newer, active, error, pending, suspended).forEach(id -> Assertions.assertThat(storage.get(id)).isNotNull());
+        assertAssociatedRecords(completedNode, 0);
+        assertAssociatedRecords(abortedNode, 0);
+        assertAssociatedRecords(equalNode, 1);
+        Assertions.assertThat(storage.deleteOlderThan(cutoff)).isZero();
+    }
+
+    private String createPurgeFixture(ProcessInstanceState state, ZonedDateTime end) {
+        String id = createNewProcessInstance();
+        ProcessInstanceEntity entity = entityManager.find(ProcessInstanceEntity.class, id);
+        entity.setState(state.ordinal());
+        entity.setEnd(end == null ? null : end);
+        return id;
+    }
+
+    private String addMilestoneNode(String processInstanceId) {
+        String nodeId = UUID.randomUUID().toString();
+        storage.indexNode(TestUtils.createProcessInstanceNodeDataEvent(processInstanceId, PROCESS_ID, UUID.randomUUID().toString(), nodeId,
+                "milestone", "MilestoneNode", ProcessInstanceNodeEventBody.EVENT_TYPE_ENTER));
+        return nodeId;
+    }
+
+    private void assertAssociatedRecords(String nodeId, long expectedCount) {
+        // Query by record ID, not through the parent, so orphaned rows cannot be hidden by a join.
+        Assertions.assertThat(entityManager.createQuery("SELECT COUNT(n.id) FROM nodes n WHERE n.id = :id", Long.class)
+                .setParameter("id", nodeId).getSingleResult()).isEqualTo(expectedCount);
+        Assertions.assertThat(entityManager.createQuery("SELECT COUNT(m.id) FROM milestones m WHERE m.id = :id", Long.class)
+                .setParameter("id", nodeId).getSingleResult()).isEqualTo(expectedCount);
     }
 
     private String createNewProcessInstance() {

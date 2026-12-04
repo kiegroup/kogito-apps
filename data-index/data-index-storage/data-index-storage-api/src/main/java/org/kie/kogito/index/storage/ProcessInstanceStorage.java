@@ -18,7 +18,7 @@
  */
 package org.kie.kogito.index.storage;
 
-import java.time.OffsetDateTime;
+import java.time.ZonedDateTime;
 import java.util.Collection;
 
 import org.kie.kogito.event.process.MultipleProcessInstanceDataEvent;
@@ -46,5 +46,5 @@ public interface ProcessInstanceStorage extends StorageFetcher<String, ProcessIn
 
     int deleteByIds(Collection<String> id);
 
-    int deleteOlderThan(OffsetDateTime date);
+    int deleteOlderThan(ZonedDateTime date);
 }

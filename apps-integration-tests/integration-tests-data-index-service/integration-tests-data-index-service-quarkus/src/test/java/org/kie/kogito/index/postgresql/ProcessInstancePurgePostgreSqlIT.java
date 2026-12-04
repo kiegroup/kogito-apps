@@ -19,17 +19,21 @@
 package org.kie.kogito.index.postgresql;
 
 import org.kie.kogito.index.ProcessInstancePurgeIT;
+import org.kie.kogito.index.quarkus.http.PostgreSqlHttpTestProfile;
 import org.kie.kogito.test.quarkus.QuarkusTestProperty;
-import org.kie.kogito.testcontainers.quarkus.PostgreSqlQuarkusTestResource;
 
-import io.quarkus.test.common.QuarkusTestResource;
 import io.quarkus.test.junit.QuarkusIntegrationTest;
+import io.quarkus.test.junit.TestProfile;
 
 import static org.kie.kogito.index.test.Constants.KOGITO_DATA_INDEX_SERVICE_URL;
 
 @QuarkusIntegrationTest
-@QuarkusTestResource(PostgreSqlQuarkusTestResource.class)
+@TestProfile(ProcessInstancePurgePostgreSqlIT.PurgeProfile.class)
 public class ProcessInstancePurgePostgreSqlIT extends ProcessInstancePurgeIT {
+
+    // PurgeDate operates on the entire index; keep these tests separate from other test classes.
+    public static class PurgeProfile extends PostgreSqlHttpTestProfile {
+    }
 
     @QuarkusTestProperty(name = KOGITO_DATA_INDEX_SERVICE_URL)
     String dataIndex;
